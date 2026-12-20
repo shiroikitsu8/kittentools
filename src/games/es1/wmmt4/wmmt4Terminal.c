@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -151,6 +152,28 @@ static int receive_cabinet(SOCKET s, char *bytes, int size, int flags, struct so
     return received;
 }
 
+/* The game joins the cabinet group without naming an interface. Windows would then pick the
+ * interface with the lowest metric, connected or not; the heartbeats travel on the loopback. */
+static int set_cabinet_option(SOCKET s, int level, int name, const char *value, int length)
+{
+    struct ip_mreq request;
+    bool membership = level == IPPROTO_IP && (name == IP_ADD_MEMBERSHIP || name == IP_DROP_MEMBERSHIP) &&
+                      value && length >= (int)sizeof(request);
+    if (membership)
+        memcpy(&request, value, sizeof(request));
+    if (!membership || request.imr_multiaddr.s_addr != htonl(MULTICAST_ADDRESS) ||
+        request.imr_interface.s_addr != htonl(INADDR_ANY))
+        return setsockopt(s, level, name, value, length);
+
+    request.imr_interface.s_addr = htonl(INADDR_LOOPBACK);
+    int result = setsockopt(s, level, name, (const char *)&request, sizeof(request));
+    int error = result == SOCKET_ERROR ? WSAGetLastError() : 0;
+    log_debug(plfNetwork, "WMMT4: cabinet group %s on the loopback interface -> %d (Winsock error %d)",
+              name == IP_ADD_MEMBERSHIP ? "joined" : "left", result, error);
+    WSASetLastError(error);
+    return result;
+}
+
 void wmmt4_terminal_install(uint32_t loopback)
 {
     terminalLoopback = loopback;
@@ -159,6 +182,7 @@ void wmmt4_terminal_install(uint32_t loopback)
         .bind = bind_cabinet,
         .recvfrom = receive_cabinet,
         .sendto = send_cabinet,
+        .setsockopt = set_cabinet_option,
     };
     InitNetworkBridge(&bridge);
 }

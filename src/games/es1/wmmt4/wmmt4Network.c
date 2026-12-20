@@ -155,6 +155,7 @@ static void configure_auth_dns(void)
 
 static bool install_network_hooks(const wmmt4Version *version)
 {
+    // Left is JP, right is CN
     const bool isJP = version->client == WMMT4_JPN;
     const uintptr_t UPDATE_INTERFACE_ADDRESS = isJP ? 0x0821d4f0 : 0x0821D4F0;
     const uintptr_t UPDATE_CHECKS_ADDRESS = isJP ? 0x080aa7d0 : 0x080AA7D0;
