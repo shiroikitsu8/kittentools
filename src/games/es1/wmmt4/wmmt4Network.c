@@ -13,6 +13,7 @@
 #include "wmmt4Config.h"
 #include "wmmt4Terminal.h"
 #include "wmmt4Version.h"
+#include "elfLoader/elfLoader.h"
 #include "hooks/network.h"
 #include "log/log.h"
 
@@ -149,6 +150,14 @@ static void configure_auth_dns(void)
             log_error(plfNetwork, "WMMT4: cannot configure DNS for %s", hosts[i]);
             return;
         }
+#ifndef KITTEN_EMBED_ES1_LIBS
+        static const char muchaPrefix[] = "v388-front.mucha-prd.";
+        if (strncmp(hosts[i], muchaPrefix, sizeof(muchaPrefix) - 1) == 0 &&
+            !elf_host_curl_resolve(hosts[i], server)) {
+            log_error(plfNetwork, "WMMT4: cannot configure host curl for %s", hosts[i]);
+            return;
+        }
+#endif
     }
     log_info(plfNetwork, "WMMT4: authentication and router DNS target %s", server);
 }
@@ -203,11 +212,19 @@ static uint32_t terminal_loopback(void)
 
 void wmmt4_network_install(const wmmt4Version *version)
 {
-    if (version->client != WMMT4_JPN && version->client != WMMT4_CHN)
+    if (version->client != WMMT4_JPN && version->client != WMMT4_CHN && version->client != WMMT4_EXP)
         return;
 
     if (!install_network_hooks(version))
         return;
+
+    // Left is JP, right is CN
+    const bool isJP = version->client == WMMT4_JPN;
+    const uintptr_t SSL_ADDRESS = isJP ? 0x08ae1f20 : 0x08AE1FB0;
+
+    // disable ssl verify
+    static const uint8_t ssl_verify_patch[] = {0x90, 0x90, 0x90};
+    memcpy((void *)SSL_ADDRESS, ssl_verify_patch, sizeof(ssl_verify_patch));
 
     /* Only a drive has a terminal emulator beside it. */
     uint32_t loopback = wmmt4_is_terminal() ? INADDR_LOOPBACK : terminal_loopback();

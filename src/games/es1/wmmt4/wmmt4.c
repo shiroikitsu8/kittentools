@@ -23,6 +23,7 @@
 #include "../h055.h"
 #include "../str3.h"
 #include "wmmt4CardReader.h"
+#include "wmmt4Gzip.h"
 #include "wmmt4Hasp.h"
 #include "wmmt4Config.h"
 #include "wmmt4Input.h"
@@ -108,6 +109,7 @@ static void wmmt4_prepatch(uint32_t crc)
     };
     es1_prepare_storage(storage, sizeof(storage) / sizeof(storage[0]));
     es1_prepare_runtime();
+    wmmt4_gzip_install(version);
     es1_enable_monitor(wmmt4_system);
     es1_map_ca_store();
     initFpsLimiter(60, 1, false);

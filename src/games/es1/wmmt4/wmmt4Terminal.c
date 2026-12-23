@@ -6,15 +6,14 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "config/config.h"
 #include "hooks/network.h"
 #include "log/log.h"
 #include "wmmt4Config.h"
 #include "wmmt4Terminal.h"
 
-/* The cabinets of one shop find each other with UDP heartbeats to a multicast group on port 50765.
- * Here the heartbeats stay on this PC. A drive sends them to the terminal emulator beside it, which
- * listens on port 50766. The game run as a terminal sends them to port 50765 on the loopback, its
- * own port, and so hears itself. */
+/* A local terminal can send heartbeats from UDP 50766 on loopback or publish
+ * to 225.0.0.1:50765 on the adapter selected by the configured subnet. */
 enum {
     CABINET_PORT = 50765,
     TERMINAL_EMULATOR_PORT = 50766,
@@ -31,6 +30,7 @@ typedef struct {
 static SRWLOCK terminalLock = SRWLOCK_INIT;
 static TerminalLink terminalLink = {.cabinetSocket = INVALID_SOCKET};
 static uint32_t terminalLoopback = INADDR_LOOPBACK;
+static uint32_t cabinetAdapter; /* network byte order */
 
 static struct sockaddr_in loopback_endpoint(uint16_t port)
 {
@@ -147,13 +147,19 @@ static int receive_cabinet(SOCKET s, char *bytes, int size, int flags, struct so
             log_info(plfNetwork, "WMMT4: %s heartbeat received",
                      terminalLink.terminal ? "local terminal" : "terminal");
         }
+    } else if (s == terminalLink.cabinetSocket && !terminalLink.heartbeatReported &&
+               cabinetAdapter && bytes[1] == 4 &&
+               is_endpoint(address, *length, ntohl(cabinetAdapter), CABINET_PORT)) {
+        /* The multicast sender also serves HTTPS on its own address. */
+        terminalLink.heartbeatReported = true;
+        log_info(plfNetwork, "WMMT4: terminal heartbeat received on the LAN adapter");
     }
     ReleaseSRWLockExclusive(&terminalLock);
     return received;
 }
 
-/* The game joins the cabinet group without naming an interface. Windows would then pick the
- * interface with the lowest metric, connected or not; the heartbeats travel on the loopback. */
+/* The guest leaves the interface unspecified. Join and leave on both local
+ * paths explicitly so that Windows route metrics cannot select a VPN. */
 static int set_cabinet_option(SOCKET s, int level, int name, const char *value, int length)
 {
     struct ip_mreq request;
@@ -170,6 +176,17 @@ static int set_cabinet_option(SOCKET s, int level, int name, const char *value, 
     int error = result == SOCKET_ERROR ? WSAGetLastError() : 0;
     log_debug(plfNetwork, "WMMT4: cabinet group %s on the loopback interface -> %d (Winsock error %d)",
               name == IP_ADD_MEMBERSHIP ? "joined" : "left", result, error);
+    if (cabinetAdapter) {
+        request.imr_interface.s_addr = cabinetAdapter;
+        int lan = setsockopt(s, level, name, (const char *)&request, sizeof(request));
+        int lanError = lan == SOCKET_ERROR ? WSAGetLastError() : 0;
+        char ip[INET_ADDRSTRLEN];
+        log_debug(plfNetwork, "WMMT4: cabinet group %s on %s -> %d (Winsock error %d)",
+                  name == IP_ADD_MEMBERSHIP ? "joined" : "left",
+                  InetNtopA(AF_INET, &request.imr_interface, ip, sizeof(ip)) ? ip : "LAN", lan, lanError);
+        if (lan == 0)
+            return 0;
+    }
     WSASetLastError(error);
     return result;
 }
@@ -177,6 +194,9 @@ static int set_cabinet_option(SOCKET s, int level, int name, const char *value, 
 void wmmt4_terminal_install(uint32_t loopback)
 {
     terminalLoopback = loopback;
+    cabinetAdapter = !wmmt4_is_terminal() && loopback == INADDR_LOOPBACK ? (uint32_t)getNetHostAddr() : 0;
+    if ((ntohl(cabinetAdapter) >> 24) == 127)
+        cabinetAdapter = 0;
     netFunc bridge = {
         .connect = connect_cabinet,
         .bind = bind_cabinet,

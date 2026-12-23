@@ -39,6 +39,11 @@ ElfLoader *elf_open_guest_library(const char *path);
 bool elf_is_guest_library(const void *handle);
 void *elf_guest_library_symbol(const ElfLoader *loader, const char *name);
 
+#ifndef KITTEN_EMBED_ES1_LIBS
+/* Register host libcurl DNS entries during game setup, before guest requests. */
+bool elf_host_curl_resolve(const char *host, const char *address);
+#endif
+
 size_t elf_patch_writable_code_stubs(const char *prefix, void *(*resolver)(const char *name));
 /* Replace an imported function in every loaded module after load; returns the implementation it replaced. */
 void *elf_interpose_import(const char *name, void *replacement);
